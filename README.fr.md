@@ -4,7 +4,7 @@
 
 > 🇬🇧 [English version](README.md)
 
-Script de mesure d'audience sans cookie d'identification ni de traçabilité pour [Quiet Metrics](https://quietmetrics.dev), édité par La Boîte à Code. ES5, zéro dépendance, aucun build : un seul fichier, cible 4 Ko servis, sans minification.
+Script de mesure d'audience sans cookie d'identification ni de traçabilité pour [Quiet Metrics](https://quietmetrics.dev), édité par QuietSystems. ES5, zéro dépendance, aucun build : un seul fichier, cible 4 Ko servis, sans minification.
 
 ## Installation
 
@@ -125,4 +125,4 @@ node tests/run.js
 
 ## Licence
 
-MIT. Un produit [La Boîte à Code](https://laboiteacode.fr) pour [Quiet Metrics](https://quietmetrics.dev).
+MIT. Un produit [QuietSystems](https://quietsystems.dev) pour [Quiet Metrics](https://quietmetrics.dev).
