@@ -185,28 +185,68 @@
   // compter un clic de navigation comme un téléchargement.
   var DOWNLOAD_EXT = /\.(pdf|zip|rar|7z|gz|tar|docx?|xlsx?|pptx?|csv|txt|rtf|dmg|pkg|exe|msi|apk|mp3|mp4|wav|avi|mov|epub)($|\?)/i;
 
-  if (trackOutbound || trackDownloads) {
-    doc.addEventListener('click', function (e) {
-      var el = e.target;
-      while (el && el.tagName !== 'A') el = el.parentElement;
-      if (!el || !el.href || !/^https?:/.test(el.href)) return;
-
-      /* Origine et chemin seulement : ces propriétés sont STOCKÉES, et la
-       * requête d'un lien porte volontiers un jeton ou une adresse e-mail. */
-      var url = el.protocol + '//' + el.host + el.pathname;
-
-      // Un téléchargement externe n'émet qu'UN événement, jamais les deux :
-      // deux événements pour un clic doubleraient la consommation de quota.
-      if (trackDownloads && DOWNLOAD_EXT.test(el.pathname || '')) {
-        send('event', 'Téléchargement', { url: url });
-        return;
-      }
-
-      if (trackOutbound && el.host && el.host !== loc.host) {
-        send('event', 'Lien sortant', { url: url });
-      }
-    }, true);
+  /* -- Événements déclarés dans le HTML -------------------------------------
+   * <button data-qm-event="Nom" data-qm-event-offre="pro"> : un clic sur
+   * l'élément ou un descendant envoie l'événement Nom, propriétés lues dans
+   * les seuls attributs data-qm-event-<clé> de l'élément. Jamais un nom ni
+   * une valeur de champ : ni value, ni elements, ni FormData.
+   * Nom coupé à 120 puis rogné : le serveur refuse une espace finale.
+   */
+  function eventName(el) {
+    return el.getAttribute ? trim((el.getAttribute('data-qm-event') || '').slice(0, 120)) : '';
   }
+
+  function eventProps(el) {
+    var props, attrs = el.attributes || [], m;
+    for (var i = 0; i < attrs.length; i++) {
+      m = /^data-qm-event-(.+)/.exec(attrs[i].name);
+      if (m) (props = props || {})[m[1]] = attrs[i].value;
+    }
+    return props;
+  }
+
+  /* Écouteur posé sans condition. Le plus proche élément déclaré l'emporte
+   * (un clic, au plus un événement, jamais en plus un lien sortant ou un
+   * téléchargement). Dans un formulaire déclaré, seul le submit compte : un
+   * clic n'y émet rien, même sur un bouton ou sous un conteneur déclarés. */
+  doc.addEventListener('click', function (e) {
+    var el, hit;
+    for (el = e.target; el; el = el.parentElement) {
+      if (eventName(el)) {
+        if (el.tagName === 'FORM') return;
+        hit = hit || el;
+      }
+    }
+    if (hit) return send('event', eventName(hit), eventProps(hit));
+    if (!trackOutbound && !trackDownloads) return;
+
+    el = e.target;
+    while (el && el.tagName !== 'A') el = el.parentElement;
+    if (!el || !el.href || !/^https?:/.test(el.href)) return;
+
+    /* Origine et chemin seulement : ces propriétés sont STOCKÉES, et la
+     * requête d'un lien porte volontiers un jeton ou une adresse e-mail. */
+    var url = el.protocol + '//' + el.host + el.pathname;
+
+    /* Un téléchargement externe n'émet qu'UN événement, jamais les deux :
+     * deux événements pour un clic doubleraient la consommation de quota. */
+    if (trackDownloads && DOWNLOAD_EXT.test(el.pathname || '')) {
+      send('event', 'Téléchargement', { url: url });
+      return;
+    }
+
+    if (trackOutbound && el.host && el.host !== loc.host) {
+      send('event', 'Lien sortant', { url: url });
+    }
+  }, true);
+
+  /* <form data-qm-event="Nom"> : une TENTATIVE de soumission, comptée avant
+   * toute validation du serveur. En capture, pour qu'un stopPropagation du
+   * site ne l'arrête pas. method="get" (toute casse) est ignoré. */
+  doc.addEventListener('submit', function (e) {
+    var form = e.target, name = eventName(form);
+    if (name && !/^get$/i.test(form.getAttribute('method'))) send('event', name, eventProps(form));
+  }, true);
 
   /* -- API publique -------------------------------------------------------------
    * qm('nom_evenement', {prop: 'valeur'})

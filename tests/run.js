@@ -77,7 +77,8 @@ function makeEnv(options) {
     currentScript: script,
     referrer: 'https://google.fr/',
     visibilityState: 'visible',
-    addEventListener: function (type, fn) {
+    addEventListener: function (type, fn, capture) {
+      fn.capture = capture;
       (docListeners[type] = docListeners[type] || []).push(fn);
     }
   };
@@ -327,9 +328,196 @@ test('lien sortant : evenement auto sur clic externe, rien en interne', function
   assert.strictEqual(env.sent.length, 2);
 });
 
-test('data-outbound="false" : pas d\'ecouteur de clic', function () {
+/* -- Evenements declares dans le HTML -------------------------------------
+ * Doublures d'elements : attributs dans l'ordre du balisage (el.attributes),
+ * getAttribute, tagName en capitales comme en HTML, parentElement.
+ */
+
+function makeElement(tagName, attrs, parent) {
+  attrs = attrs || {};
+  return {
+    tagName: tagName,
+    parentElement: parent || null,
+    attributes: Object.keys(attrs).map(function (k) { return { name: k, value: attrs[k] }; }),
+    getAttribute: function (name) {
+      return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null;
+    }
+  };
+}
+
+function clickOn(env, target) { env.docListeners.click[0]({ target: target }); }
+function submitForm(env, form) { env.docListeners.submit[0]({ target: form }); }
+function events(env) { return env.sent.filter(function (hit) { return hit.body.t === 'event'; }); }
+
+test('declared button sends one event with its properties', function () {
+  var env = makeEnv();
+  var button = makeElement('BUTTON', { 'data-qm-event': 'Demander un devis',
+    'data-qm-event-offre': 'pro', 'data-qm-event-page': 'tarifs', 'class': 'btn' });
+  var icon = makeElement('SPAN', {}, button);
+  clickOn(env, button);
+  clickOn(env, icon);
+  assert.strictEqual(events(env).length, 2, 'un clic = un evenement, enfant compris');
+  events(env).forEach(function (hit) {
+    assert.strictEqual(hit.body.n, 'Demander un devis');
+    assert.deepStrictEqual(hit.body.p, { offre: 'pro', page: 'tarifs' });
+  });
+});
+
+test('declared element without properties sends no p', function () {
+  var env = makeEnv();
+  clickOn(env, makeElement('DIV', { 'data-qm-event': 'Carte' }));
+  assert.strictEqual(events(env)[0].body.n, 'Carte');
+  assert.strictEqual(events(env)[0].body.p, undefined);
+});
+
+test('empty or blank declaration sends nothing', function () {
+  var env = makeEnv();
+  clickOn(env, makeElement('BUTTON', { 'data-qm-event': '' }));
+  clickOn(env, makeElement('BUTTON', { 'data-qm-event': '   ' }));
+  submitForm(env, makeElement('FORM', { 'data-qm-event': ' ' }));
+  assert.strictEqual(events(env).length, 0);
+});
+
+test('declared outbound link sends only the declared event', function () {
+  var env = makeEnv();
+  var link = makeElement('A', { 'data-qm-event': 'Prendre rendez-vous' });
+  link.href = 'https://agenda.example.com/rdv';
+  link.protocol = 'https:'; link.host = 'agenda.example.com'; link.pathname = '/rdv';
+  clickOn(env, link);
+  assert.strictEqual(events(env).length, 1);
+  assert.strictEqual(events(env)[0].body.n, 'Prendre rendez-vous');
+});
+
+test('declared download link sends only the declared event', function () {
+  var env = makeEnv({ attrs: { 'data-downloads': 'true' } });
+  var link = makeElement('A', { 'data-qm-event': 'Brochure' });
+  link.href = 'https://monsite.fr/brochure.pdf';
+  link.protocol = 'https:'; link.host = 'monsite.fr'; link.pathname = '/brochure.pdf';
+  clickOn(env, link);
+  assert.strictEqual(events(env).length, 1);
+  assert.strictEqual(events(env)[0].body.n, 'Brochure');
+});
+
+test('click listener exists with data-outbound=false and still sends declared events', function () {
   var env = makeEnv({ attrs: { 'data-outbound': 'false' } });
-  assert.ok(!env.docListeners.click);
+  assert.strictEqual(env.docListeners.click.length, 1);
+  var link = makeElement('A', {});
+  link.href = 'https://ailleurs.fr/'; link.protocol = 'https:'; link.host = 'ailleurs.fr'; link.pathname = '/';
+  clickOn(env, link);
+  assert.strictEqual(events(env).length, 0, 'lien sortant toujours eteint');
+  clickOn(env, makeElement('BUTTON', { 'data-qm-event': 'Inscription' }));
+  assert.strictEqual(events(env).length, 1);
+  assert.strictEqual(events(env)[0].body.n, 'Inscription');
+});
+
+test('nearest declared element wins', function () {
+  var env = makeEnv();
+  var card = makeElement('DIV', { 'data-qm-event': 'Carte', 'data-qm-event-zone': 'grille' });
+  var button = makeElement('BUTTON', { 'data-qm-event': 'Bouton' }, card);
+  clickOn(env, makeElement('SPAN', {}, button));
+  assert.strictEqual(events(env).length, 1);
+  assert.strictEqual(events(env)[0].body.n, 'Bouton');
+  assert.strictEqual(events(env)[0].body.p, undefined, 'les proprietes du parent ne remontent pas');
+});
+
+test('nothing is sent when excluded (qm_ignore, data-exclude)', function () {
+  var ignored = makeEnv({ cookies: { qm_ignore: '1' } });
+  clickOn(ignored, makeElement('BUTTON', { 'data-qm-event': 'Inscription' }));
+  submitForm(ignored, makeElement('FORM', { 'data-qm-event': 'Contact' }));
+  assert.strictEqual(ignored.sent.length, 0);
+
+  var excludedPath = makeEnv({
+    attrs: { 'data-exclude': '/admin' },
+    location: { protocol: 'https:', host: 'monsite.fr', hostname: 'monsite.fr',
+                pathname: '/admin/reglages', search: '', hash: '' }
+  });
+  clickOn(excludedPath, makeElement('BUTTON', { 'data-qm-event': 'Inscription' }));
+  submitForm(excludedPath, makeElement('FORM', { 'data-qm-event': 'Contact' }));
+  assert.strictEqual(excludedPath.sent.length, 0);
+});
+
+test('event name is cut at 120 characters', function () {
+  var env = makeEnv();
+  clickOn(env, makeElement('BUTTON', { 'data-qm-event': new Array(201).join('x') }));
+  assert.strictEqual(events(env)[0].body.n.length, 120);
+});
+
+test('event name is trimmed after the cut (the server refuses a trailing space)', function () {
+  var env = makeEnv();
+  clickOn(env, makeElement('BUTTON', { 'data-qm-event': '  ' + new Array(119).join('x') + '  suite' }));
+  var name = events(env)[0].body.n;
+  assert.strictEqual(name, new Array(119).join('x'));
+  assert.strictEqual(name, name.trim());
+});
+
+test('form submit sends no field name nor value', function () {
+  var env = makeEnv();
+  var reads = [];
+  var form = makeElement('FORM', { method: 'post', 'data-qm-event': 'Contact', 'data-qm-event-source': 'pied' });
+  var input = makeElement('INPUT', { name: 'email', type: 'email' }, form);
+  Object.defineProperty(input, 'value', { get: function () { reads.push('value'); return 'jean@example.fr'; } });
+  Object.defineProperty(form, 'elements', { get: function () { reads.push('elements'); return [input]; } });
+  Object.defineProperty(form, 'email', { get: function () { reads.push('email'); return input; } });
+  assert.strictEqual(env.docListeners.submit[0].capture, true, 'en capture : un stopPropagation du site ne l arrete pas');
+  submitForm(env, form);
+  assert.strictEqual(events(env).length, 1);
+  var hit = events(env)[0];
+  assert.strictEqual(hit.body.n, 'Contact');
+  assert.deepStrictEqual(hit.body.p, { source: 'pied' });
+  var body = JSON.stringify(hit.body);
+  assert.strictEqual(body.indexOf('email'), -1);
+  assert.strictEqual(body.indexOf('jean@example.fr'), -1);
+  assert.deepStrictEqual(reads, [], 'aucun champ lu');
+});
+
+test('form with method=get sends nothing', function () {
+  var env = makeEnv();
+  submitForm(env, makeElement('FORM', { method: 'get', 'data-qm-event': 'Recherche' }));
+  submitForm(env, makeElement('FORM', { method: 'GET', 'data-qm-event': 'Recherche' }));
+  assert.strictEqual(events(env).length, 0);
+  submitForm(env, makeElement('FORM', { 'data-qm-event': 'Sans methode' }));
+  assert.strictEqual(events(env).length, 1, 'sans attribut method, le formulaire compte');
+});
+
+test('click inside a declared form sends nothing', function () {
+  var env = makeEnv();
+  var form = makeElement('FORM', { 'data-qm-event': 'Contact' });
+  clickOn(env, makeElement('INPUT', { name: 'email' }, form));
+  clickOn(env, form);
+  assert.strictEqual(events(env).length, 0);
+});
+
+test('click inside a declared form nested in a declared container sends nothing', function () {
+  var env = makeEnv();
+  var section = makeElement('SECTION', { 'data-qm-event': 'Section' });
+  var form = makeElement('FORM', { 'data-qm-event': 'Contact' }, section);
+  clickOn(env, makeElement('LABEL', {}, form));
+  assert.strictEqual(events(env).length, 0);
+});
+
+test('declared button inside a declared form sends only the form event on submit', function () {
+  var env = makeEnv();
+  var form = makeElement('FORM', { method: 'post', 'data-qm-event': 'Contact' });
+  var button = makeElement('BUTTON', { type: 'submit', 'data-qm-event': 'Bouton envoyer' }, form);
+  clickOn(env, button);
+  assert.strictEqual(events(env).length, 0, 'le clic n emet rien');
+  submitForm(env, form);
+  assert.strictEqual(events(env).length, 1);
+  assert.strictEqual(events(env)[0].body.n, 'Contact');
+});
+
+test('undeclared form sends nothing', function () {
+  var env = makeEnv();
+  submitForm(env, makeElement('FORM', { method: 'post' }));
+  assert.strictEqual(events(env).length, 0);
+});
+
+test('declared button inside an undeclared form sends on click', function () {
+  var env = makeEnv();
+  var form = makeElement('FORM', { method: 'post' });
+  clickOn(env, makeElement('BUTTON', { 'data-qm-event': 'Bouton' }, form));
+  assert.strictEqual(events(env).length, 1);
+  assert.strictEqual(events(env)[0].body.n, 'Bouton');
 });
 
 // Telechargements et 404 sont opt-in : les activer par defaut ajouterait des
