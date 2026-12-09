@@ -7,12 +7,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [S
 
 ### Added
 - **Events declared in the HTML.** `data-qm-event="Name"` on an element sends a `Name` event when it, or anything inside it, is clicked. Its properties are the `data-qm-event-<key>` attributes of the same element. The nearest declared element wins: one click sends at most one event, and a declared outbound link or download sends only the declared event. The name is cut at 120 characters, then trimmed (the platform refuses a trailing space); a blank name sends nothing.
-- **Form submissions.** `<form data-qm-event="Name">` sends `Name` on `submit` (capture listener): a submission attempt, counted before any server-side validation. `method="get"` forms (any case) are ignored. No field name or value is read: neither `value`, `elements` nor `FormData`, only the form's `data-qm-event-*` attributes. Inside a declared form only the submission counts: a click there sends nothing, even on a declared button or under a declared container. An undeclared form sends nothing.
+- **Form submissions.** `<form data-qm-event="Name">` sends `Name` on `submit` (capture listener): a submission attempt, counted before any server-side validation. `method="get"` forms (any case) are ignored. No field name or value is read: neither `value`, `elements` nor `FormData`, only the form's `data-qm-event-*` attributes. Inside a declared form only the submission counts: a click there sends nothing, even on a declared button or under a declared container, and an outbound link or download inside it sends nothing either. The `FORM` tag is matched case-insensitively (XHTML). An undeclared form sends nothing.
+- A form field named `getAttribute` (named fields shadow the form's own properties) throws nothing: that form is read as undeclared, and the outbound and download logic still runs.
 
 ### Changed
 - The click listener is always attached, also with `data-outbound="false"` and without `data-downloads`; the outbound and download logic still runs only when one of them is enabled.
 - Everything goes through `send()`: `qm_ignore`, `data-exclude`, `navigator.webdriver`, `data-dnt="respect"` and `__qmDisable` apply unchanged. Nothing new is written in the browser.
-- Served weight: 3 536 bytes gzipped (3 342 before, +194), under the announced 4 KB. A line comment of the link logic became a full-line block comment, stripped from the served copy.
+- Served weight: 3 547 bytes gzipped (3 342 before, +205), under the announced 4 KB. A line comment of the link logic became a full-line block comment, stripped from the served copy.
 
 ## [0.4.0] - 2026-09-24
 

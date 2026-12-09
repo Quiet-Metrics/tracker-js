@@ -2,7 +2,7 @@
  * Quiet Metrics qm.js : tracker d'audience sans cookie de pistage.
  * (c) La Boîte à Code (laboiteacode.fr) · https://quietmetrics.dev · Licence MIT.
  * Source de vérité : packages/tracker-js/tracker.js (la copie servie est resynchronisée).
- * Servi TEL QUEL, sans minification : environ 3,9 Ko compresses, pour un
+ * Servi TEL QUEL, sans minification : environ 3,5 Ko compresses, pour un
  * plafond annonce de 4 Ko. Les commentaires partent donc chez chaque
  * visiteur : les garder courts n'est pas une coquetterie de style.
  * ES5, aucun build requis.
@@ -191,9 +191,10 @@
    * les seuls attributs data-qm-event-<clé> de l'élément. Jamais un nom ni
    * une valeur de champ : ni value, ni elements, ni FormData.
    * Nom coupé à 120 puis rogné : le serveur refuse une espace finale.
+   * typeof : un champ nommé getAttribute masque la méthode du formulaire.
    */
   function eventName(el) {
-    return el.getAttribute ? trim((el.getAttribute('data-qm-event') || '').slice(0, 120)) : '';
+    return typeof el.getAttribute == 'function' ? trim((el.getAttribute('data-qm-event') || '').slice(0, 120)) : '';
   }
 
   function eventProps(el) {
@@ -213,7 +214,7 @@
     var el, hit;
     for (el = e.target; el; el = el.parentElement) {
       if (eventName(el)) {
-        if (el.tagName === 'FORM') return;
+        if (/^form$/i.test(el.tagName)) return;
         hit = hit || el;
       }
     }
@@ -241,8 +242,9 @@
   }, true);
 
   /* <form data-qm-event="Nom"> : une TENTATIVE de soumission, comptée avant
-   * toute validation du serveur. En capture, pour qu'un stopPropagation du
-   * site ne l'arrête pas. method="get" (toute casse) est ignoré. */
+   * toute validation du serveur. En capture sur le document : un
+   * stopPropagation posé sur le formulaire ou ses parents ne l'arrête pas
+   * (un écouteur en capture sur window, si). method="get" est ignoré. */
   doc.addEventListener('submit', function (e) {
     var form = e.target, name = eventName(form);
     if (name && !/^get$/i.test(form.getAttribute('method'))) send('event', name, eventProps(form));

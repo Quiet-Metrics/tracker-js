@@ -453,12 +453,15 @@ test('event name is trimmed after the cut (the server refuses a trailing space)'
 test('form submit sends no field name nor value', function () {
   var env = makeEnv();
   var reads = [];
-  var form = makeElement('FORM', { method: 'post', 'data-qm-event': 'Contact', 'data-qm-event-source': 'pied' });
-  var input = makeElement('INPUT', { name: 'email', type: 'email' }, form);
-  Object.defineProperty(input, 'value', { get: function () { reads.push('value'); return 'jean@example.fr'; } });
-  Object.defineProperty(form, 'elements', { get: function () { reads.push('elements'); return [input]; } });
-  Object.defineProperty(form, 'email', { get: function () { reads.push('email'); return input; } });
-  assert.strictEqual(env.docListeners.submit[0].capture, true, 'en capture : un stopPropagation du site ne l arrete pas');
+  // Proxies : tout accès est journalisé. Sur le formulaire, seules les deux
+  // proprietes que le traceur lit pour un submit ; sur le champ, aucune.
+  var FORM_READS = ['getAttribute', 'attributes'];
+  var target = makeElement('FORM', { method: 'post', 'data-qm-event': 'Contact', 'data-qm-event-source': 'pied' });
+  var form = new Proxy(target, { get: function (t, key) { reads.push(['form', String(key)]); return t[key]; } });
+  var field = new Proxy(makeElement('INPUT', { name: 'email', type: 'email', value: 'jean@example.fr' }, form),
+    { get: function (t, key) { reads.push(['field', String(key)]); return t[key]; } });
+  target[0] = field; target.length = 1; target.elements = [field]; target.email = field;
+  assert.strictEqual(env.docListeners.submit[0].capture, true, 'en capture sur le document');
   submitForm(env, form);
   assert.strictEqual(events(env).length, 1);
   var hit = events(env)[0];
@@ -467,7 +470,9 @@ test('form submit sends no field name nor value', function () {
   var body = JSON.stringify(hit.body);
   assert.strictEqual(body.indexOf('email'), -1);
   assert.strictEqual(body.indexOf('jean@example.fr'), -1);
-  assert.deepStrictEqual(reads, [], 'aucun champ lu');
+  reads.forEach(function (read) {
+    assert.ok(read[0] === 'form' && FORM_READS.indexOf(read[1]) !== -1, 'lecture interdite : ' + read.join('.'));
+  });
 });
 
 test('form with method=get sends nothing', function () {
@@ -509,6 +514,37 @@ test('declared button inside a declared form sends only the form event on submit
 test('undeclared form sends nothing', function () {
   var env = makeEnv();
   submitForm(env, makeElement('FORM', { method: 'post' }));
+  assert.strictEqual(events(env).length, 0);
+});
+
+test('outbound or download link inside a declared form sends nothing', function () {
+  var env = makeEnv({ attrs: { 'data-downloads': 'true' } });
+  var form = makeElement('FORM', { 'data-qm-event': 'Contact' });
+  var outbound = makeElement('A', {}, form);
+  outbound.href = 'https://ailleurs.fr/'; outbound.protocol = 'https:'; outbound.host = 'ailleurs.fr'; outbound.pathname = '/';
+  var download = makeElement('A', {}, form);
+  download.href = 'https://monsite.fr/cgv.pdf'; download.protocol = 'https:'; download.host = 'monsite.fr'; download.pathname = '/cgv.pdf';
+  clickOn(env, outbound);
+  clickOn(env, download);
+  assert.strictEqual(events(env).length, 0);
+});
+
+test('a field named getAttribute throws nothing and keeps the outbound link of an undeclared form', function () {
+  var env = makeEnv();
+  var form = makeElement('FORM', { method: 'post' });
+  form.getAttribute = makeElement('INPUT', { name: 'getAttribute' }, form); // masquage DOM des champs nommés
+  var link = makeElement('A', {}, form);
+  link.href = 'https://ailleurs.fr/'; link.protocol = 'https:'; link.host = 'ailleurs.fr'; link.pathname = '/';
+  clickOn(env, link);
+  submitForm(env, form);
+  assert.strictEqual(events(env).length, 1);
+  assert.strictEqual(events(env)[0].body.n, 'Lien sortant');
+});
+
+test('a lowercase form tag (XHTML) still stops the click', function () {
+  var env = makeEnv();
+  var form = makeElement('form', { 'data-qm-event': 'Contact' });
+  clickOn(env, makeElement('button', { 'data-qm-event': 'Bouton' }, form));
   assert.strictEqual(events(env).length, 0);
 });
 
