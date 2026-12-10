@@ -45,6 +45,7 @@
   var track404 = script.getAttribute('data-404') === 'true';
   var devMode = script.getAttribute('data-dev') === 'true';
   var respectDnt = script.getAttribute('data-dnt') === 'respect';
+  var proof = script.getAttribute('data-proof');
   var excluded = (script.getAttribute('data-exclude') || '')
     .split(',').map(trim).filter(Boolean);
 
@@ -131,17 +132,22 @@
      * précédente, formulaire compris. */
     var payload = {
       k: siteKey,
-      t: type,                                            // 'pageview' | 'event'
+      t: type,                                  // 'pageview' | 'event' | 'confirm'
       u: loc.protocol + '//' + loc.host + loc.pathname +
          loc.search.replace(DROPPED_PARAMS, '').replace(/^&/, '?') +
-         (trackHash ? loc.hash : ''),
-      r: doc.referrer.replace(/^([^/]*\/\/[^/]+).*/, '$1/') || null,
-      w: win.innerWidth || null,
-      l: (nav.languages && nav.languages[0]) || nav.language || null
+         (trackHash ? loc.hash : '')
     };
-    if (name) payload.n = String(name).slice(0, 120);
-    if (props) payload.p = props;
-    if (openVisit()) payload.c = 1;   // une visite était déjà en cours ici
+    /* La confirmation ne porte que le jeton : la plateforme ne lit rien
+     * d'autre, et elle n'ouvre ni ne prolonge aucune visite ici. */
+    if (type == 'confirm') payload.pr = proof;
+    else {
+      payload.r = doc.referrer.replace(/^([^/]*\/\/[^/]+).*/, '$1/') || null;
+      payload.w = win.innerWidth || null;
+      payload.l = (nav.languages && nav.languages[0]) || nav.language || null;
+      if (name) payload.n = String(name).slice(0, 120);
+      if (props) payload.p = props;
+      if (openVisit()) payload.c = 1;   // une visite était déjà en cours ici
+    }
 
     var body = JSON.stringify(payload);
     if (nav.sendBeacon && nav.sendBeacon(endpoint, body)) return;  // survit au unload
@@ -156,6 +162,15 @@
       xhr.send(body);
     }
   }
+
+  /* -- Preuve de rendu -----------------------------------------------------
+   * data-proof : le jeton que le serveur a écrit dans la page repart UNE
+   * fois par chargement de document, jamais aux navigations d'une
+   * application monopage (le serveur n'a compté qu'une page). Avec
+   * data-mode="confirm", rien d'autre : ni page vue, ni événement, ni cookie.
+   */
+  if (proof) send('confirm');
+  if (script.getAttribute('data-mode') == 'confirm') return;
 
   /* -- Pages vues ----------------------------------------------------------- */
 

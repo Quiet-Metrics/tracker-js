@@ -3,6 +3,12 @@
 All notable changes to the Quiet Metrics `qm.js` tracker are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [0.6.0] - 2026-12-10
+
+### Added
+- **Render proof.** With `data-proof`, the tracker sends the token written in the page back once per page load, with the page address only: no referrer, screen width, language or visit marker. It is never sent again on single-page navigations.
+- **`data-mode="confirm"`.** For sites measured server side: the tracker only sends that confirmation, and nothing else (no page view, no event, no listener, no cookie). Opt-out (`qm_ignore`), automated browsers and `data-dnt="respect"` stop it like any other send.
+
 ## [0.5.0] - 2026-12-09
 
 ### Added

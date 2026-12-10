@@ -46,7 +46,7 @@ function makeEnv(options) {
   var navigator = {
     language: 'fr-FR',
     languages: ['fr-FR', 'fr'],
-    webdriver: false,
+    webdriver: !!options.webdriver,
     sendBeacon: options.noBeacon ? undefined : function (url, body) {
       sent.push({ url: url, body: JSON.parse(body) });
       return true;
@@ -763,6 +763,54 @@ test('le cookie de visite n ecrase aucun cookie du site hote', function () {
 test('le cookie de visite ne se confond pas avec un cookie voisin', function () {
   var env = makeEnv({ cookies: { autre_qm_visit: '1', qm_visit_bis: '1' } });
   assert.strictEqual(env.sent[0].body.c, undefined, 'seul le nom exact vaut visite en cours');
+});
+
+/* -- Preuve de rendu ------------------------------------------------------ */
+
+var PROOF = '1800000000.0123456789abcdef.0123456789abcdef0123456789abcdef';
+
+test('data-proof sends one confirm reduced to k, t, u, pr', function () {
+  var env = makeEnv({ attrs: { 'data-proof': PROOF } });
+  var confirms = env.sent.filter(function (hit) { return hit.body.t === 'confirm'; });
+  assert.strictEqual(confirms.length, 1);
+  assert.deepStrictEqual(Object.keys(confirms[0].body).sort(), ['k', 'pr', 't', 'u']);
+  assert.strictEqual(confirms[0].body.pr, PROOF);
+  assert.strictEqual(confirms[0].body.u, 'https://monsite.fr/');
+  assert.strictEqual(confirms[0].url, 'https://collect.example.fr/collect');
+  // Sans data-mode, la page vue part aussi, comme avant.
+  assert.strictEqual(env.sent.filter(function (hit) { return hit.body.t === 'pageview'; }).length, 1);
+});
+
+test('confirm mode sends no pageview nor event and writes no cookie', function () {
+  var env = makeEnv({ attrs: { 'data-proof': PROOF, 'data-mode': 'confirm', 'data-404': 'true' }, queue: [['achat']] });
+  assert.deepStrictEqual(env.sent.map(function (hit) { return hit.body.t; }), ['confirm']);
+  assert.deepStrictEqual(env.cookieWrites, []);
+  assert.deepStrictEqual(env.storage, {});
+  assert.strictEqual(env.docListeners.click, undefined, 'aucun ecouteur de clic');
+  assert.strictEqual(env.winListeners.popstate, undefined, 'aucun crochet d historique');
+});
+
+test('without data-proof nothing changes', function () {
+  var env = makeEnv();
+  assert.deepStrictEqual(env.sent.map(function (hit) { return hit.body.t; }), ['pageview']);
+  assert.strictEqual(env.sent[0].body.pr, undefined);
+});
+
+test('qm_ignore, webdriver and respected DNT send no confirm', function () {
+  var attrs = function () { return { 'data-proof': PROOF, 'data-mode': 'confirm' }; };
+  assert.strictEqual(makeEnv({ attrs: attrs(), cookies: { qm_ignore: '1' } }).sent.length, 0);
+  assert.strictEqual(makeEnv({ attrs: attrs(), webdriver: true }).sent.length, 0);
+  var dnt = attrs();
+  dnt['data-dnt'] = 'respect';
+  assert.strictEqual(makeEnv({ attrs: dnt, dnt: true }).sent.length, 0);
+});
+
+test('one confirm per document load, even after pushState', function () {
+  var env = makeEnv({ attrs: { 'data-proof': PROOF } });
+  env.win.history.pushState({}, '', '/autre');
+  env.win.history.pushState({}, '', '/encore');
+  assert.strictEqual(env.sent.filter(function (hit) { return hit.body.t === 'confirm'; }).length, 1);
+  assert.strictEqual(env.sent.filter(function (hit) { return hit.body.t === 'pageview'; }).length, 3);
 });
 
 /* -- Poids servi --------------------------------------------------------- */
