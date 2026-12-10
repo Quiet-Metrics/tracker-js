@@ -31,12 +31,15 @@ function makeEnv(options) {
   var docListeners = {};
   var winListeners = {};
 
-  var script = {
-    src: options.src !== undefined ? options.src : 'https://collect.example.fr/qm.js',
-    getAttribute: function (name) {
-      return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null;
-    }
-  };
+  function makeScript(attrs) {
+    return {
+      src: options.src !== undefined ? options.src : 'https://collect.example.fr/qm.js',
+      getAttribute: function (name) {
+        return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null;
+      }
+    };
+  }
+  var script = makeScript(attrs);
 
   var location = options.location || {
     protocol: 'https:', host: 'monsite.fr', hostname: 'monsite.fr',
@@ -76,7 +79,8 @@ function makeEnv(options) {
   var doc = {
     currentScript: script,
     referrer: 'https://google.fr/',
-    visibilityState: 'visible',
+    visibilityState: options.prerendering ? 'hidden' : 'visible',
+    prerendering: !!options.prerendering,
     addEventListener: function (type, fn, capture) {
       fn.capture = capture;
       (docListeners[type] = docListeners[type] || []).push(fn);
@@ -130,7 +134,16 @@ function makeEnv(options) {
   vm.createContext(context);
   vm.runInContext(SOURCE, context, { filename: 'tracker.js' });
 
+  // Une autre balise qm.js exécutée dans la même fenêtre (seconde balise,
+  // ou balise réinjectée par Turbo, wire:navigate, htmx).
+  function runTag(tagAttrs) {
+    if (!('data-site' in tagAttrs)) tagAttrs['data-site'] = 'qm_pub_test';
+    doc.currentScript = makeScript(tagAttrs);
+    vm.runInContext(SOURCE, context, { filename: 'tracker.js' });
+  }
+
   return {
+    runTag: runTag,
     win: win, doc: doc, location: location, sent: sent, xhrSent: xhrSent,
     docListeners: docListeners, winListeners: winListeners,
     cookies: cookieJar, cookieWrites: cookieWrites, storage: storage
@@ -811,6 +824,53 @@ test('one confirm per document load, even after pushState', function () {
   env.win.history.pushState({}, '', '/encore');
   assert.strictEqual(env.sent.filter(function (hit) { return hit.body.t === 'confirm'; }).length, 1);
   assert.strictEqual(env.sent.filter(function (hit) { return hit.body.t === 'pageview'; }).length, 3);
+});
+
+function types(env) { return env.sent.map(function (hit) { return hit.body.t; }); }
+
+test('proof tag then regular tag: confirm, pageview and qm() all survive', function () {
+  var env = makeEnv({ attrs: { 'data-proof': PROOF, 'data-mode': 'confirm' } });
+  env.runTag({});
+  assert.deepStrictEqual(types(env), ['confirm', 'pageview']);
+  assert.strictEqual(typeof env.win.qm, 'function');
+  assert.ok(env.docListeners.click, 'liens sortants et evenements declares');
+});
+
+test('regular tag then proof tag: the confirm still leaves', function () {
+  var env = makeEnv();
+  env.runTag({ 'data-proof': PROOF, 'data-mode': 'confirm' });
+  assert.deepStrictEqual(types(env), ['pageview', 'confirm']);
+});
+
+test('a second regular tag in the same window still sends nothing', function () {
+  var env = makeEnv();
+  env.runTag({});
+  assert.deepStrictEqual(types(env), ['pageview']);
+});
+
+test('two tokens on one page each confirm once, a repeated token once only', function () {
+  var other = PROOF.replace('0123456789abcdef.', 'fedcba9876543210.');
+  var env = makeEnv({ attrs: { 'data-proof': PROOF, 'data-mode': 'confirm' } });
+  env.runTag({ 'data-proof': other, 'data-mode': 'confirm' });
+  env.runTag({ 'data-proof': PROOF, 'data-mode': 'confirm' });
+  assert.deepStrictEqual(env.sent.map(function (hit) { return hit.body.pr; }), [PROOF, other]);
+});
+
+test('a proof tag injected after a soft navigation confirms its own token', function () {
+  var next = PROOF.replace('1800000000.', '1800000060.');
+  var env = makeEnv({ attrs: { 'data-proof': PROOF } });
+  env.win.history.pushState({}, '', '/suite');   // Turbo, wire:navigate, htmx boost
+  env.runTag({ 'data-proof': next });
+  var confirms = env.sent.filter(function (hit) { return hit.body.t === 'confirm'; });
+  assert.deepStrictEqual(confirms.map(function (hit) { return hit.body.pr; }), [PROOF, next]);
+  assert.strictEqual(confirms[1].body.u, 'https://monsite.fr/suite');
+});
+
+test('prerendering defers the confirm until activation', function () {
+  var env = makeEnv({ prerendering: true, attrs: { 'data-proof': PROOF, 'data-mode': 'confirm' } });
+  assert.strictEqual(env.sent.length, 0);
+  env.docListeners.prerenderingchange.forEach(function (fn) { fn(); });
+  assert.deepStrictEqual(types(env), ['confirm']);
 });
 
 /* -- Poids servi --------------------------------------------------------- */

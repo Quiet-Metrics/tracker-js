@@ -17,8 +17,7 @@
   'use strict';
 
   var script = doc.currentScript;
-  if (!script || win.__qmLoaded) return;
-  win.__qmLoaded = true;
+  if (!script) return;
 
   var loc = win.location;
   var nav = win.navigator;
@@ -137,8 +136,8 @@
          loc.search.replace(DROPPED_PARAMS, '').replace(/^&/, '?') +
          (trackHash ? loc.hash : '')
     };
-    /* La confirmation ne porte que le jeton : la plateforme ne lit rien
-     * d'autre, et elle n'ouvre ni ne prolonge aucune visite ici. */
+    /* La confirmation porte le jeton et l'adresse, rien d'autre : ni
+     * référent, ni largeur, ni langue, et aucune visite ouverte ici. */
     if (type == 'confirm') payload.pr = proof;
     else {
       payload.r = doc.referrer.replace(/^([^/]*\/\/[^/]+).*/, '$1/') || null;
@@ -163,14 +162,28 @@
     }
   }
 
+  // Pré-rendu : rien ne part avant que la page soit montrée.
+  function whenShown(fn) {
+    if (doc.visibilityState === 'hidden' && doc.prerendering) {
+      doc.addEventListener('prerenderingchange', fn, { once: true });
+    } else fn();
+  }
+
   /* -- Preuve de rendu -----------------------------------------------------
-   * data-proof : le jeton que le serveur a écrit dans la page repart UNE
-   * fois par chargement de document, jamais aux navigations d'une
-   * application monopage (le serveur n'a compté qu'une page). Avec
-   * data-mode="confirm", rien d'autre : ni page vue, ni événement, ni cookie.
+   * Chaque balise exécutée confirme son jeton, une fois par fenêtre :
+   * Turbo, wire:navigate ou htmx injectent une balise neuve pour chaque
+   * page que le serveur a comptée, un pushState n'en confirme aucune.
+   * Avant la garde de double chargement : la balise de preuve et la
+   * balise habituelle ne s'annulent pas. data-mode="confirm" : rien
+   * d'autre, ni page vue, ni événement, ni cookie.
    */
-  if (proof) send('confirm');
-  if (script.getAttribute('data-mode') == 'confirm') return;
+  var proofs = win.__qmProofs = win.__qmProofs || {};
+  if (proof && !proofs[proof]) {
+    proofs[proof] = 1;
+    whenShown(function () { send('confirm'); });
+  }
+  if (script.getAttribute('data-mode') == 'confirm' || win.__qmLoaded) return;
+  win.__qmLoaded = true;
 
   /* -- Pages vues ----------------------------------------------------------- */
 
@@ -283,9 +296,5 @@
     if (track404) send('event', '404', { path: loc.pathname });
   }
 
-  if (doc.visibilityState === 'hidden' && doc.prerendering) {
-    doc.addEventListener('prerenderingchange', firstHit, { once: true });
-  } else {
-    firstHit();
-  }
+  whenShown(firstHit);
 })(window, document);

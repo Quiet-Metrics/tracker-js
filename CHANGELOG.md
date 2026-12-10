@@ -6,7 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [S
 ## [0.6.0] - 2026-12-10
 
 ### Added
-- **Render proof.** With `data-proof`, the tracker sends the token written in the page back once per page load, with the page address only: no referrer, screen width, language or visit marker. It is never sent again on single-page navigations.
+- **Render proof.** With `data-proof`, the tracker sends the token written in the page back once, with the page address only: no referrer, screen width, language or visit marker. A tag injected by Turbo, `wire:navigate` or htmx confirms its own token; a `pushState` confirms none. A prerendered page confirms when it is shown. The proof tag and the regular `qm.js` tag can sit on the same page.
 - **`data-mode="confirm"`.** For sites measured server side: the tracker only sends that confirmation, and nothing else (no page view, no event, no listener, no cookie). Opt-out (`qm_ignore`), automated browsers and `data-dnt="respect"` stop it like any other send.
 
 ## [0.5.0] - 2026-12-09
